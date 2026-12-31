@@ -79,7 +79,7 @@
 <div id="pop"><div id="popc"></div></div>
 <script src="data.js"></script><script src="cable.js"></script>
 <script>
-const cable=Cable.createCable(Data.candidates,Data.fetchMeta,Data.searchPool);
+const cable=Cable.createCable(Data.candidates,Data.fetchMeta,Data.searchPool,Data.yearCatalog);
 const PX=matchMedia('(max-width:760px)').matches?4:6, HOURS=12; let viewStart=null; // px per minute
 let data=null, ch=0, cur=null;
 const $=id=>document.getElementById(id);

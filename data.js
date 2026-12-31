@@ -12,7 +12,7 @@
     mem.set(url, p); return p;
   }
   const slim = m => ({ id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, releaseInfo: m.releaseInfo,
-    imdbRating: m.imdbRating, runtime: m.runtime, description: m.description && m.description.slice(0, 400) });
+    imdbRating: m.imdbRating, runtime: m.runtime, genres: m.genres || m.genre, description: m.description && m.description.slice(0, 400) });
   async function cinemeta(type, list, genre, skip, search) {
     const extras = [search && `search=${encodeURIComponent(search)}`, genre && `genre=${encodeURIComponent(genre)}`, skip && `skip=${skip}`].filter(Boolean).join('&');
     try { return ((await getJSON(`${CINEMETA}/catalog/${type}/${list}${extras ? '/' + extras : ''}.json`)).metas || []).map(slim); }
@@ -33,5 +33,10 @@
   }
   async function fetchMeta(type, id) { try { return (await getJSON(`${CINEMETA}/meta/${type}/${id}.json`)).meta; } catch { return null; } }
   async function searchPool(type, q) { return (await cinemeta(type, 'top', null, null, q)).filter(m => /^tt\d+$/.test(m.id)); }
-  window.Data = { candidates, fetchMeta, searchPool };
+  // Most popular movies of one year (two pages).
+  async function yearCatalog(y) {
+    const l = (await Promise.all([0, 100].map(skip => cinemeta('movie', 'year', String(y), skip)))).flat();
+    return l.filter(m => /^tt\d+$/.test(m.id));
+  }
+  window.Data = { candidates, fetchMeta, searchPool, yearCatalog };
 })();

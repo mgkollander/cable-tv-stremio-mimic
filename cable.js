@@ -59,7 +59,7 @@ function holidayFor(t) {
 
 function hashInt(str) { return Math.floor(rng(str)() * 2 ** 31); }
 
-function createCable(candidates, fetchMeta, searchPool) {
+function createCable(candidates, fetchMeta, searchPool, yearCatalog) {
   const pools = new Map(), days = new Map(), rosters = new Map(), epCache = new Map(), lists = new Map();
   // ---- realistic schedules for show channels ----
   async function roster(ch) { // fixed set of shows each show channel carries
@@ -148,8 +148,7 @@ function createCable(candidates, fetchMeta, searchPool) {
     const n = all.length, top = Math.max(1, Math.ceil(n * 0.3));
     return {
       prime: await list(ch.num + ':prime', () => all.slice(0, top)),
-      day: await list(ch.num + ':day', () => n > 6 ? all.slice(Math.ceil(n * 0.1)) : all),
-      late: await list(ch.num + ':late', () => n > 6 ? all.slice(Math.floor(n * 0.5)) : all),
+      all: await list(ch.num + ':all', () => all),
     };
   }
   async function movieDay(ch, d) {
@@ -157,7 +156,7 @@ function createCable(candidates, fetchMeta, searchPool) {
     if (days.has(key)) return days.get(key);
     const t0 = dayStart(d), primeAt = t0 + 14 * HOUR, end = dayStart(d + 1);
     const w = (((d - EPOCH_DAY) % 7) + 7) % 7, dow = (w + 1) % 7; // 0 = Sunday
-    const tier = await tiers(ch); if (!tier.day.length) return [];
+    const tier = await tiers(ch); if (!tier.all.length) return [];
     const hol = holidayFor(t0 + 14 * HOUR), used = new Set(), slots = [];
     const holList = hol && (hol.allDay.includes(ch.num) || hol.prime.includes(ch.num))
       ? await list('hol:' + hol.id, () => searchPool('movie', hol.search)) : [];
@@ -200,7 +199,7 @@ function createCable(candidates, fetchMeta, searchPool) {
     const allDay = hol && hol.allDay.includes(ch.num) && holList.length;
     let t = t0;
     // daytime: 6 AM until 8 PM
-    t = allDay ? fill(t, primeAt, 'hol', holList, 6, hol.label) : fill(t, primeAt, 'day', tier.day, 6, null);
+    t = allDay ? fill(t, primeAt, 'hol', holList, 6, hol.label) : fill(t, primeAt, 'all', tier.all, 14, null);
     // prime time: 8 PM movie (double feature Fri/Sat), themed nights, holiday movies
     const usePrimeHol = hol && hol.prime.includes(ch.num) && holList.length;
     const [pName, pList, pBlock] = allDay || usePrimeHol ? ['hol', holList, hol.label]
@@ -212,7 +211,7 @@ function createCable(candidates, fetchMeta, searchPool) {
       t = add(t, m, features === 2 ? (pBlock ? pBlock + ' · ' : '') + `Double Feature (${f + 1} of 2)` : pBlock || 'Prime Time Movie', null);
     }
     // overnight until 6 AM
-    fill(t, end, allDay ? 'hol' : 'late', allDay ? holList : tier.late, 4, allDay ? hol.label : 'Late Night');
+    fill(t, end, allDay ? 'hol' : 'all', allDay ? holList : tier.all, 14, allDay ? hol.label : 'Late Night');
     days.set(key, slots);
     return slots;
   }
@@ -232,7 +231,41 @@ function createCable(candidates, fetchMeta, searchPool) {
     }));
     return items;
   }
+  // Movie library: every channel's genre lists plus the most popular movies of every year since 1950.
+  // Each movie gets ONE home channel (picked at random among the channels it fits), so the same
+  // movie isn't playing on several channels.
+  let library = null;
+  const genresOf = m => m.genres || m.genre || null;
+  const fits = (ch, m) => {
+    const r = parseFloat(m.imdbRating) || 0, y = parseInt(m.releaseInfo, 10) || 0;
+    if (r < (ch.minRating || 6) || (ch.yearFrom && y < ch.yearFrom) || (ch.yearTo && (!y || y > ch.yearTo))) return false;
+    if (!ch.genre) return true;
+    const g = genresOf(m); return g ? g.includes(ch.genre) : (m.src || []).includes(ch.num);
+  };
+  function movieLibrary() {
+    if (library) return library;
+    const movieChans = CHANNELS.filter(c => c.type === 'movie');
+    library = (async () => {
+      const byId = new Map(), addAll = (list, num) => list.forEach(m => {
+        const e = byId.get(m.id) || Object.assign({}, m, { src: [] }); if (num) e.src.push(num); byId.set(m.id, e); });
+      const genreLists = await Promise.all(movieChans.map(c => candidates('movie', { minRating: 0, yearFrom: 1900, yearTo: 2100 }, c.genre)));
+      genreLists.forEach((l, i) => addAll(l, movieChans[i].num));
+      const years = []; for (let y = new Date().getFullYear() - 2; y >= 1950; y--) years.push(y);
+      (await Promise.all(years.map(y => yearCatalog(y)))).forEach(l => addAll(l));
+      const home = new Map();
+      for (const m of byId.values()) {
+        const ok = movieChans.filter(c => fits(c, m));
+        if (ok.length) home.set(m.id, ok[hashInt('home:' + m.id) % ok.length].num);
+      }
+      return { movies: [...byId.values()], home };
+    })();
+    return library;
+  }
   async function pool(ch) {
+    if (ch.type === 'movie' && !pools.has(ch.num)) pools.set(ch.num, movieLibrary()
+      .then(L => L.movies.filter(m => L.home.get(m.id) === ch.num))
+      .then(withAvailability)
+      .then(p => { if (!p.length) { pools.delete(ch.num); library = null; } return p; }));
     if (!pools.has(ch.num)) pools.set(ch.num, candidates(ch.type, {
       minRating: ch.minRating || 6, yearFrom: ch.yearFrom || 1900, yearTo: ch.yearTo || 2100, pool: 'mixed' }, ch.genre)
       .then(withAvailability)

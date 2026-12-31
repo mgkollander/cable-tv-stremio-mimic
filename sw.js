@@ -1,5 +1,5 @@
 // Lets the app open like a regular app and remembers movie/show info so it loads fast.
-const APP = 'cabletv-app-v1', DATA = 'cabletv-data-v1';
+const APP = 'cabletv-app-v2', DATA = 'cabletv-data-v1';
 const FILES = ['./', 'index.html', 'cable.js', 'data.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(APP).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![APP, DATA].includes(k)).map(k => caches.delete(k))))); self.clients.claim(); });
